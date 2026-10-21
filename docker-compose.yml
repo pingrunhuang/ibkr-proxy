@@ -1,5 +1,7 @@
 services:
   ib-gateway:
+    # Fixed locally-administered MAC (licensing / stable identity)
+    mac_address: "02:42:ac:11:00:14"
     image: ghcr.io/gnzsnz/ib-gateway:latest
     container_name: ib-gateway
     restart: always
@@ -27,6 +29,8 @@ services:
       - ./logs:/home/ibgateway/logs
 
   ib-proxy:
+    # Fixed locally-administered MAC (licensing / stable identity)
+    mac_address: "02:42:ac:11:00:13"
     build:
       context: .
       dockerfile: Dockerfile
