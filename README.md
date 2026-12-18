@@ -219,3 +219,37 @@ uv run --with pytest pytest tests -q
 ```
 
 These tests validate contract parsing, order payload normalization, subscription calls, and `status.IB` session names (trading disconnect, market-data farm warnings, connect/login failure, planned shutdown, and successful connect). Live IBKR integration checks should be run from the trading engine test suite with the explicit integration flags documented there.
+
+
+## TD / MD 登录诊断
+
+在本项目目录运行：
+
+```bash
+uv run python scripts/test_login.py --timeout 20
+uv run python scripts/test_login.py --env-file /path/to/.env --timeout 30
+uv run python scripts/test_login.py --no-md
+```
+
+默认读取项目根目录 `.env`，已有进程环境变量优先；默认测试 TD 和 MD，
+即使服务配置关闭 MD 也会测试它，使用 `--no-md` 可仅检查 TD。
+脚本使用独立子进程和临时工作目录，输出各通道状态、失败原因及超时信息，
+成功返回 `0`，失败返回 `1`，参数错误返回 `2`。正常登录等待上限由
+`--timeout` 控制，原生初始化或退出卡住时，最多额外等待 5 秒后结束子进程。
+不启动 ZeroMQ 服务，不下单或撤单，不访问生产订单数据库。
+
+IBKR 的 TD/MD 共用已登录的 IB Gateway/TWS API 会话。本脚本不会自动登录
+IB Gateway/TWS；TD PASS 表示 API 有回复且能看到管理账户，不代表已测试下单权限。
+使用 `readonly=True`，默认测试 client ID 为 `IB_CLIENT_ID + 10000`，可通过
+`IB_LOGIN_TEST_CLIENT_ID` 或 `--client-id` 指定未占用的正整数。
+MD 默认订阅 EUR/USD（IDEALPRO），收到有效报价后退订；可用 `--contract`
+传入 IB Contract 字段 JSON，用 `--market-data-type 3` 请求延迟行情。
+没有行情权限或休市无报价也可能导致 MD 超时，并不一定是网络问题。
+
+镜像已包含脚本；重新构建后，可在已注入柜台环境变量的容器中运行：
+
+```bash
+uv run --no-sync python scripts/test_login.py --timeout 20
+```
+
+诊断会建立独立登录会话；柜台若限制同账号多点登录，请在维护窗口使用。
