@@ -68,12 +68,17 @@ def test_export_and_rerun_merges_without_duplicates(tmp_path):
     out = tmp_path / "out"
 
     assert mod.main(["-i", str(log.parent), "-o", str(out), "--no-progress"]) == 0
-    path = out / "2026-12-17" / "FUT_SCI_202702_SGX_100_FEF.parquet"
+    path = out / "2026-12-17" / "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00001.parquet"
     table = pq.read_table(path)
     assert table.num_rows == 2
     assert table.column("time_int").to_pylist() == [203017911, 203018911]
     assert table.column("bid").to_pylist() == [None, None]
     assert "time_int" in table.schema.names
+    for level in range(2, 6):
+        for field in ("bid", "bidSize", "ask", "askSize"):
+            col = f"{field}{level}"
+            assert col in table.schema.names
+            assert table.column(col).to_pylist() == [None, None]
 
     mtime_before = path.stat().st_mtime_ns
     assert mod.main(["-i", str(log), "-o", str(out), "--no-progress"]) == 0
@@ -105,7 +110,7 @@ def test_rerun_dedupes_int_vs_float_and_missing_optional_keys(tmp_path):
     # Re-run with both forms: neither should produce a duplicate row.
     log.write_text(line_int + "\n" + line_float + "\n", encoding="utf-8")
     stats2 = mod.export(log, out, progress=False)
-    path = out / "2026-12-17" / "FUT_SCI_202702_SGX_100_FEF.parquet"
+    path = out / "2026-12-17" / "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00001.parquet"
     assert pq.read_table(path).num_rows == 1
     assert stats2["outputs"][0]["added"] == 0
 
@@ -122,7 +127,7 @@ def test_bounded_batch_flushing_merges_and_dedupes(tmp_path):
     out = tmp_path / "out"
 
     stats = mod.export(log, out, progress=False, max_buffer_rows=2)
-    path = out / "2026-12-17" / "FUT_SCI_202702_SGX_100_FEF.parquet"
+    path = out / "2026-12-17" / "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00001.parquet"
     assert pq.read_table(path).num_rows == 5
     assert len(stats["outputs"]) == 1
     assert stats["outputs"][0]["rows"] == 5
@@ -151,9 +156,103 @@ def test_date_filter_and_missing_input(tmp_path):
 
     assert mod.main(["-i", str(log), "-o", str(out), "--date", "2026-12-18", "--no-progress"]) == 0
     assert not (out / "2026-12-17").exists()
-    assert (out / "2026-12-18" / "FUT_SCI_202702_SGX_100_FEF.parquet").exists()
+    assert (out / "2026-12-18" / "FUT_SCI_202702_SGX_100_FEF_2026-12-18_00001.parquet").exists()
 
     assert mod.main(["-i", str(tmp_path / "does_not_exist"), "-o", str(out), "--no-progress"]) == 1
+
+
+def test_rolls_sibling_files_at_max_rows_and_seals_full_parts(tmp_path):
+    log = tmp_path / "ibkr_proxy.log"
+    sym2_sample = SAMPLE.replace("673361355", "772041613").replace(
+        "FUT:SCI:202702:SGX:100:FEF", "FX:USDCNH"
+    )
+    first_batch = [
+        SAMPLE.replace("12:30:17.911832", f"12:30:{10 + i:02d}.911832")
+        for i in range(3)
+    ] + [
+        sym2_sample.replace("12:30:17.911832", f"12:30:{10 + i:02d}.911832")
+        for i in range(3)
+    ]
+    log.write_text("\n".join(first_batch) + "\n", encoding="utf-8")
+    out = tmp_path / "out"
+
+    stats1 = mod.export(log, out, progress=False, max_rows=2, max_buffer_rows=2)
+    day_dir = out / "2026-12-17"
+    p1 = day_dir / "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00001.parquet"
+    p2 = day_dir / "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00002.parquet"
+    q1 = day_dir / "FX_USDCNH_2026-12-17_00001.parquet"
+    q2 = day_dir / "FX_USDCNH_2026-12-17_00002.parquet"
+
+    assert pq.read_table(p1).num_rows == 2
+    assert pq.read_table(p2).num_rows == 1
+    assert pq.read_table(q1).num_rows == 2
+    assert pq.read_table(q2).num_rows == 1
+    assert len(stats1["outputs"]) == 4
+
+    p1_mtime = p1.stat().st_mtime_ns
+    q1_mtime = q1.stat().st_mtime_ns
+
+    # Append 2 new ticks for symbol 1 plus duplicates from p1 and p2.
+    second_batch = first_batch + [
+        SAMPLE.replace("12:30:17.911832", "12:30:20.911832"),
+        SAMPLE.replace("12:30:17.911832", "12:30:21.911832"),
+    ]
+    log.write_text("\n".join(second_batch) + "\n", encoding="utf-8")
+    mod.export(log, out, progress=False, max_rows=2, max_buffer_rows=2)
+
+    p3 = day_dir / "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00003.parquet"
+    # Sealed full parts must never be rewritten.
+    assert p1.stat().st_mtime_ns == p1_mtime
+    assert q1.stat().st_mtime_ns == q1_mtime
+    assert pq.read_table(p1).num_rows == 2
+    assert pq.read_table(p2).num_rows == 2
+    assert pq.read_table(p3).num_rows == 1
+    assert pq.read_table(q2).num_rows == 1
+
+
+def test_max_rows_cli_and_env(tmp_path, monkeypatch):
+    log = tmp_path / "ibkr_proxy.log"
+    lines = [
+        SAMPLE.replace("12:30:17.911832", f"12:30:{10 + i:02d}.911832")
+        for i in range(5)
+    ]
+    log.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    out = tmp_path / "out"
+
+    monkeypatch.setenv(mod.ENV_MAX_ROWS, "2")
+    assert mod.main(["-i", str(log), "-o", str(out), "--no-progress"]) == 0
+    day_dir = out / "2026-12-17"
+    parts = sorted(day_dir.glob("FUT_SCI_202702_SGX_100_FEF_2026-12-17_*.parquet"))
+    assert [p.name for p in parts] == [
+        "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00001.parquet",
+        "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00002.parquet",
+        "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00003.parquet",
+    ]
+    assert [pq.read_table(p).num_rows for p in parts] == [2, 2, 1]
+
+    with pytest.raises(SystemExit) as exc:
+        mod.main(["-i", str(log), "-o", str(out), "--max-rows", "0", "--no-progress"])
+    assert exc.value.code == 2
+
+
+def test_preserves_multilevel_depth_and_nulls_missing_levels(tmp_path):
+    log = tmp_path / "ibkr_proxy.log"
+    deep_line = SAMPLE.replace(
+        '"askSize": NaN,',
+        '"askSize": 2.0, "bid2": 85.5, "bidSize2": 4.0, "ask2": 85.9, "askSize2": 6.0,',
+    )
+    log.write_text(deep_line + "\n", encoding="utf-8")
+    out = tmp_path / "out"
+
+    mod.export(log, out, progress=False)
+    path = out / "2026-12-17" / "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00001.parquet"
+    table = pq.read_table(path)
+    assert table.column("bid2").to_pylist() == [85.5]
+    assert table.column("bidSize2").to_pylist() == [4.0]
+    assert table.column("ask2").to_pylist() == [85.9]
+    assert table.column("askSize2").to_pylist() == [6.0]
+    assert table.column("bid3").to_pylist() == [None]
+    assert table.column("askSize5").to_pylist() == [None]
 
 
 def test_progress_bar_tty_clears_eol_and_non_tty_milestones():
