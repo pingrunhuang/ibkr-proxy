@@ -25,10 +25,15 @@ def test_parse_sample_line():
     date, symbol, row = mod.parse_line(SAMPLE)
     assert date == "2026-12-17"
     assert symbol == "FUT:SCI:202702:SGX:100:FEF"
+    assert row["date"] == "2026-12-17"
     assert row["time_int"] == 203017911
     assert row["bid"] is None and row["askSize"] is None
     assert row["last"] == 85.7
-    assert row["conId"] == 673361355
+    assert row["exchange"] == "SGX"
+    assert "request_symbol" in row
+    assert "multiplier" in row
+    for excluded in mod.EXCLUDED_FIELDS:
+        assert excluded not in row
     assert mod.parse_line(OTHER) is None
 
 
@@ -72,8 +77,13 @@ def test_export_and_rerun_merges_without_duplicates(tmp_path):
     table = pq.read_table(path)
     assert table.num_rows == 2
     assert table.column("time_int").to_pylist() == [203017911, 203018911]
+    assert table.column("date").to_pylist() == ["2026-12-17", "2026-12-17"]
+    assert table.schema.field("multiplier").type == mod.pa.int64()
+    assert table.column("multiplier").to_pylist() == [None, None]
     assert table.column("bid").to_pylist() == [None, None]
     assert "time_int" in table.schema.names
+    for excluded in mod.EXCLUDED_FIELDS:
+        assert excluded not in table.schema.names
     for level in range(2, 6):
         for field in ("bid", "bidSize", "ask", "askSize"):
             col = f"{field}{level}"
@@ -238,6 +248,9 @@ def test_max_rows_cli_and_env(tmp_path, monkeypatch):
 def test_preserves_multilevel_depth_and_nulls_missing_levels(tmp_path):
     log = tmp_path / "ibkr_proxy.log"
     deep_line = SAMPLE.replace(
+        '"multiplier": "",',
+        '"multiplier": "100",',
+    ).replace(
         '"askSize": NaN,',
         '"askSize": 2.0, "bid2": 85.5, "bidSize2": 4.0, "ask2": 85.9, "askSize2": 6.0,',
     )
@@ -247,6 +260,7 @@ def test_preserves_multilevel_depth_and_nulls_missing_levels(tmp_path):
     mod.export(log, out, progress=False)
     path = out / "2026-12-17" / "FUT_SCI_202702_SGX_100_FEF_2026-12-17_00001.parquet"
     table = pq.read_table(path)
+    assert table.column("multiplier").to_pylist() == [100]
     assert table.column("bid2").to_pylist() == [85.5]
     assert table.column("bidSize2").to_pylist() == [4.0]
     assert table.column("ask2").to_pylist() == [85.9]

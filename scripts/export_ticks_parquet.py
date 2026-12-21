@@ -71,30 +71,28 @@ TICK_LINE_RE = re.compile(
 )
 UNSAFE_FILENAME_RE = re.compile(r"[^A-Za-z0-9._-]+")
 
-STRING_FIELDS = {
-    "symbol", "currency", "secType", "exchange", "localSymbol",
-    "lastTradeDateOrContractMonth", "multiplier", "tradingClass",
-    "symbol_key", "topic", "request_symbol", "time",
+EXCLUDED_FIELDS = {
+    "symbol", "currency", "secType", "conId", "localSymbol",
+    "lastTradeDateOrContractMonth", "tradingClass", "symbol_key", "topic",
 }
+STRING_FIELDS = {"exchange", "request_symbol", "date", "time"}
 INTERNED_FIELDS = STRING_FIELDS - {"time"}
-INT_FIELDS = {"conId", "time_int"}
+INT_FIELDS = {"multiplier", "time_int"}
 EXTRA_DEPTH_FIELDS = [
     f"{field}{level}"
     for level in range(2, 6)
     for field in ("bid", "bidSize", "ask", "askSize")
 ]
-REQUIRED_FIELDS = set(EXTRA_DEPTH_FIELDS)
+REQUIRED_FIELDS = {"date", *EXTRA_DEPTH_FIELDS}
 FLOAT_FIELDS = {
     "bid", "bidSize", "ask", "askSize", "last", "lastSize", "volume",
     *EXTRA_DEPTH_FIELDS,
 }
 PREFERRED_ORDER = [
-    "symbol", "currency", "secType", "exchange", "conId", "localSymbol",
-    "lastTradeDateOrContractMonth", "multiplier", "tradingClass", "symbol_key",
-    "topic", "request_symbol",
+    "exchange", "multiplier", "request_symbol",
     "bid", "bidSize", "ask", "askSize",
     *EXTRA_DEPTH_FIELDS,
-    "last", "lastSize", "volume", "time", "time_int",
+    "last", "lastSize", "volume", "date", "time", "time_int",
 ]
 
 
@@ -192,6 +190,7 @@ def _parse_tick_line_unchecked(line: str) -> tuple[str, str, dict[str, Any]] | N
     row = {
         sys.intern(k): (sys.intern(v) if k in INTERNED_FIELDS and isinstance(v, str) else _clean(v))
         for k, v in payload.items()
+        if k not in EXCLUDED_FIELDS
     }
     dt_local = _parse_display_dt(payload.get("time"))
     if dt_local is not None:
@@ -200,6 +199,7 @@ def _parse_tick_line_unchecked(line: str) -> tuple[str, str, dict[str, Any]] | N
     else:
         date = match.group("date")
         row["time_int"] = 0
+    row["date"] = sys.intern(date)
     return date, symbol_for(payload, match.group("topic")), row
 
 
