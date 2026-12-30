@@ -1,0 +1,84 @@
+syntax = "proto3";
+
+package trading.v1;
+
+message Tick {
+  // ---- 两边都有 ----
+  optional string exchange = 1;
+  // CTP: int64，IB: double
+  optional double volume = 2;
+  // "YYYY-MM-DD"
+  optional string date = 3;
+
+  // ---- 仅 CTP ----
+  optional string gateway_name = 10;
+  optional string symbol = 11;
+  // "YYYYMMDD"
+  optional string trading_day = 12;
+  optional string action_day = 13;
+  optional double last_price = 14;
+  optional double open_interest = 15;
+  optional double upper_limit = 16;
+  optional double lower_limit = 17;
+  // 1-5 档买卖价 / 量
+  optional double bid_price_1 = 18;
+  optional int64 bid_volume_1 = 19;
+  optional double ask_price_1 = 20;
+  optional int64 ask_volume_1 = 21;
+  optional double bid_price_2 = 22;
+  optional int64 bid_volume_2 = 23;
+  optional double ask_price_2 = 24;
+  optional int64 ask_volume_2 = 25;
+  optional double bid_price_3 = 26;
+  optional int64 bid_volume_3 = 27;
+  optional double ask_price_3 = 28;
+  optional int64 ask_volume_3 = 29;
+  optional double bid_price_4 = 30;
+  optional int64 bid_volume_4 = 31;
+  optional double ask_price_4 = 32;
+  optional int64 ask_volume_4 = 33;
+  optional double bid_price_5 = 34;
+  optional int64 bid_volume_5 = 35;
+  optional double ask_price_5 = 36;
+  optional int64 ask_volume_5 = 37;
+  // "HH:MM:SS"
+  optional string update_time = 38;
+  // 交易所时间戳，毫秒
+  optional int64 update_millisec = 39;
+  // HHMMSSmmm
+  optional int64 int_time = 40;
+  // proxy 收到 tick 的本地时间，毫秒
+  optional int64 local_time = 41;
+
+  // ---- 仅 IB ----
+  optional int64 multiplier = 50;
+  optional string request_symbol = 51;
+  // 1 档买卖价 / 量
+  optional double bid = 52;
+  optional double bidSize = 53;
+  optional double ask = 54;
+  optional double askSize = 55;
+  // 2-5 档买卖价 / 量
+  optional double bid2 = 56;
+  optional double bidSize2 = 57;
+  optional double ask2 = 58;
+  optional double askSize2 = 59;
+  optional double bid3 = 60;
+  optional double bidSize3 = 61;
+  optional double ask3 = 62;
+  optional double askSize3 = 63;
+  optional double bid4 = 64;
+  optional double bidSize4 = 65;
+  optional double ask4 = 66;
+  optional double askSize4 = 67;
+  optional double bid5 = 68;
+  optional double bidSize5 = 69;
+  optional double ask5 = 70;
+  optional double askSize5 = 71;
+  optional double last = 72;
+  optional double lastSize = 73;
+  // payload "time"，ISO 8601 UTC
+  optional string time = 74;
+  // time 转 UTC+8 后的 HHMMSSmmm
+  optional int64 time_int = 75;
+}

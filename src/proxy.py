@@ -8,6 +8,11 @@ import zmq.asyncio
 from loguru import logger
 from ib_async import IB, Event, Contract, Future, Forex, MarketOrder, LimitOrder, StartupFetch
 from order_ownership import OrderOwnershipStore
+from kafka_tick_publisher import (
+    KafkaSettings,
+    KafkaTickPublisher,
+    disabled_status,
+)
 
 
 def _text(value):
@@ -194,10 +199,48 @@ class IBProxy:
         self.contracts_by_symbol_key = {}
         self.request_symbol_to_con_id = {}
         self.order_ownership = OrderOwnershipStore(ownership_db_path)
+        self.kafka_publisher = None
+        self._kafka_settings = None
+        self._init_kafka_publisher()
         self._unresolved_order_ids_logged = set()
         logger.info(
             f"IB order ownership store initialized path={ownership_db_path}"
         )
+
+    def _init_kafka_publisher(self):
+        # Start the Kafka tick publisher when KAFKA_ENABLED=true.
+        # Invalid Kafka settings are logged and leave the proxy ZeroMQ-only;
+        # Kafka / Schema Registry being down never blocks startup because the
+        # client is created lazily in the publisher's background thread.
+        try:
+            settings = KafkaSettings.from_env()
+        except Exception as e:
+            logger.error(f"Invalid Kafka settings, Kafka tick publishing disabled: {e}")
+            return
+        self._kafka_settings = settings
+        if not settings.enabled:
+            return
+        try:
+            self.kafka_publisher = KafkaTickPublisher(settings)
+        except Exception as e:
+            logger.error(f"Failed to start Kafka tick publisher, continuing ZeroMQ-only: {e}")
+            self.kafka_publisher = None
+
+    def _enqueue_kafka_tick(self, data):
+        # Hand one marketdata.IB.* payload to the Kafka publisher (non-blocking).
+        publisher = self.kafka_publisher
+        if publisher is None:
+            return
+        try:
+            publisher.enqueue(data)
+        except Exception as e:
+            logger.warning(f"Failed to enqueue Kafka tick: {e}")
+
+    def kafka_status(self):
+        publisher = self.kafka_publisher
+        if publisher is None:
+            return disabled_status(self._kafka_settings)
+        return publisher.status()
 
     def _patch_ib_wrapper(self):
         """Patch the IB wrapper to emit custom events for sync completion."""
@@ -307,6 +350,7 @@ class IBProxy:
                 'time': t.time.isoformat() if t.time else None
             }
             asyncio.create_task(self.publish(topic, data))
+            self._enqueue_kafka_tick(data)
 
     def on_account_value(self, value):
         topic = f"account.{value.account}"
@@ -1075,7 +1119,10 @@ class IBProxy:
                     
                     response = {"status": "error", "message": "Unknown action"}
 
-                    if action == 'ping':
+                    if action == 'kafka_status':
+                        response = self.kafka_status()
+
+                    elif action == 'ping':
                         response = {
                             "status": "success",
                             "message": "pong",
@@ -1271,4 +1318,6 @@ class IBProxy:
         self.rep_socket.close()
         self.context.term()
         self.order_ownership.close()
+        if self.kafka_publisher is not None:
+            self.kafka_publisher.stop()
         logger.info("Proxy stopped.")
